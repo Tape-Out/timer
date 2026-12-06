@@ -50,6 +50,21 @@ module mkTimer#(TimerCfg cfg)(TimerIfc#(aw, dw, channels))
   Reg#(Bool) wrPend <- mkReg(False);
   Reg#(Bit#(TLog#(TAdd#(channels, 1)))) wrIdx <- mkReg(0);
 
+  Reg#(Bit#(8))  swIrq   <- mkReg(0);
+  Wire#(Bit#(8)) irqSetW <- mkDWire(0);
+  Wire#(Bit#(8)) irqClrW <- mkDWire(0);
+
+  rule track_sw_irq;
+    swIrq <= (swIrq | irqSetW) & ~irqClrW;
+  endrule
+
+  Bit#(8) ch8 = fromInteger(valueOf(channels));
+  rule drive_id;
+    r.arch_id_in(32'h0600_0008);
+    r.cap_in({ ch8, 23'h0, pack(cfg.capture) });
+    r.version_in(32'h0001_0000);
+  endrule
+
   rule tick;
     r.cnt_in(cnt);
     if (r.ctrl_rst == 1) begin
@@ -103,11 +118,21 @@ module mkTimer#(TimerCfg cfg)(TimerIfc#(aw, dw, channels))
     endrule
   end
 
-  interface regs = r.regs;
+  interface RegIf regs;
+    method ActionValue#(RegRsp#(dw)) access(RegReq#(aw, dw) req);
+      if (req.write && req.wstrb[0] == 1) begin
+        Bit#(8) a = truncate(req.addr);
+        if (a == 8'h58) irqSetW <= req.wdata[7:0];
+        if (a == 8'h5C) irqClrW <= req.wdata[7:0];
+      end
+      let rsp <- r.regs.access(req);
+      return rsp;
+    endmethod
+  endinterface
   interface TimerPins pins;
     method Action capt(Bit#(channels) v); capt._write(v); endmethod
   endinterface
-  method Bool irq = (r.ista & r.ien) != 0;
+  method Bool irq = ((r.ista | swIrq) & r.ien) != 0;
 endmodule
 
 endpackage

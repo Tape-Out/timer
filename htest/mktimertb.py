@@ -68,7 +68,10 @@ Bit#(8) rISTA  = 8'h50;
 Bit#(8) rIEN   = 8'h54;
 
 typedef enum {{ Setup, Count, Match, Clear, Past, CheckPast, PastClr,
-               Capture, CheckCapt, Both, CheckBoth, Done }}
+               Capture, CheckCapt, Both, CheckBoth,
+               IdArch, IdCap, IdVer,
+               IrqSet, IrqSetChk, IrqClr, IrqClrChk,
+               Done }}
   Phase deriving (Bits, Eq);
 
 (* synthesize *)
@@ -219,6 +222,61 @@ module mkTimer{label}Tb(Empty);
     let x <- t.regs.access(RegReq {{ addr: rCAPT0 + {(ch - 1) * 4}, write: False,
                                     wdata: 0, wstrb: 4'hF }});
 {both_chk}
+    ph <= IdArch;
+  endrule
+
+  rule idArch (ph == IdArch);
+    let x <- t.regs.access(RegReq {{ addr: 8'hF4, write: False, wdata: 0, wstrb: 4'hF }});
+    if (x.rdata != 32'h0600_0008) begin
+      $display("FAIL arch_id=%08h, want 06000008", x.rdata);
+      bad <= True;
+    end
+    ph <= IdCap;
+  endrule
+
+  rule idCap (ph == IdCap);
+    let x <- t.regs.access(RegReq {{ addr: 8'hF8, write: False, wdata: 0, wstrb: 4'hF }});
+    Bit#(8) ch8 = fromInteger({ch});
+    Bit#(32) wantCap = {{ ch8, 23'h0, 1'b{"1" if capture else "0"} }};
+    if (x.rdata != wantCap) begin
+      $display("FAIL cap=%08h, want %08h", x.rdata, wantCap);
+      bad <= True;
+    end
+    ph <= IdVer;
+  endrule
+
+  rule idVer (ph == IdVer);
+    let x <- t.regs.access(RegReq {{ addr: 8'hFC, write: False, wdata: 0, wstrb: 4'hF }});
+    if (x.rdata != 32'h0001_0000) begin
+      $display("FAIL version=%08h, want 00010000", x.rdata);
+      bad <= True;
+    end
+    ph <= IrqSet;
+  endrule
+
+  rule irqSet (ph == IrqSet);
+    wr(8'h58, 32'h1);
+    ph <= IrqSetChk;
+  endrule
+
+  rule irqSetChk (ph == IrqSetChk);
+    if (!t.irq) begin
+      $display("FAIL irq_set did not assert irq");
+      bad <= True;
+    end
+    ph <= IrqClr;
+  endrule
+
+  rule irqClr (ph == IrqClr);
+    wr(8'h5C, 32'h1);
+    ph <= IrqClrChk;
+  endrule
+
+  rule irqClrChk (ph == IrqClrChk);
+    if (t.irq) begin
+      $display("FAIL irq_clr did not deassert irq");
+      bad <= True;
+    end
     ph <= Done;
   endrule
 
